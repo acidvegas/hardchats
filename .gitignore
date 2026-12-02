@@ -9,3 +9,4 @@ logs/
 nickserv-hardchats.txt
 /.venv-test/
 /.livekit-vendor/
+/certs/

@@ -28,6 +28,7 @@ rtc:
 # hands out Google/Twilio STUN, which would expose every user's IP to a third party).
 # LiveKit's TURN only relays to this SFU, so it can't be used as an open relay. One
 # listener per address family: each relays on its own node IP, so IPv6 clients get IPv6 relays.
+# The certificate is a copy setup.sh and the certbot deploy hook make (see README), mounted at /certs.
 turn:
   enabled: true
   domain: hardchats.com
@@ -36,8 +37,8 @@ turn:
   bind_addresses:
     - PUBLIC_IP
     - PUBLIC_IP6
-  cert_file: /etc/letsencrypt/live/hardchats.com/fullchain.pem
-  key_file: /etc/letsencrypt/live/hardchats.com/privkey.pem
+  cert_file: /certs/fullchain.pem
+  key_file: /certs/privkey.pem
 
 room:
   max_participants: 25

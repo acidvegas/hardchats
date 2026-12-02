@@ -24,12 +24,17 @@ docker rm -f ${HC_NAME} 2>/dev/null || true
 PUBLIC_IP=$(curl -4 -s https://maxmind.supernets.org/ | jq -rc .ip)
 PUBLIC_IP6=$(curl -6 -s https://maxmind.supernets.org/ | jq -rc .ip)
 
-# Run the LiveKit SFU (media on UDP 7882 / TCP 7881, TURN/TLS on 5349, API on 7880 locally)
+# Copy just the hardchats.com certificate for LiveKit's TURN/TLS listener, readable only by its uid (the certbot deploy hook in the README keeps it fresh)
+sudo install -D -o 10002 -g 10002 -m 0444 /etc/letsencrypt/live/hardchats.com/fullchain.pem certs/fullchain.pem
+sudo install    -o 10002 -g 10002 -m 0400 /etc/letsencrypt/live/hardchats.com/privkey.pem   certs/privkey.pem
+
+# Run the LiveKit SFU (media on UDP 7882 / TCP 7881, TURN/TLS on 5349, API on 7880 locally). Every port is above 1024, so it runs unprivileged
 docker run -d \
   --name ${HC_NAME}-livekit \
   --restart unless-stopped \
   --network host \
-  -v /etc/letsencrypt:/etc/letsencrypt:ro \
+  --user 10002:10002 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+  -v "$PWD/certs:/certs:ro" \
   -e LIVEKIT_KEYS="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}" \
   livekit/livekit-server:v1.13.11 \
   --config-body "$(sed "s/PUBLIC_IP6/${PUBLIC_IP6}/g; s/PUBLIC_IP/${PUBLIC_IP}/g" livekit.yaml)" \
@@ -40,6 +45,7 @@ docker run -d \
 
 # Run hardchats container
 docker run -d --name ${HC_NAME} --restart unless-stopped --user 10001:10001 -p 127.0.0.1:${HC_PORT}:58080 \
+  --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
   -e IRC_SERVER=${IRC_SERVER} \
   -e IRC_PORT=${IRC_PORT} \
   -e IRC_CHANNEL=${IRC_CHANNEL} \

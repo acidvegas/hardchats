@@ -81,6 +81,21 @@ sudo certbot certonly --standalone -d hardchats.com
 ```
 
 ```nginx
+# Per-IP limits. Add this host's own public IPs to the geo block if the phreak.ing PBX bridge runs here (each caller is a client)
+geo $hardchats_exempt {
+    default   0;
+    127.0.0.1 1;
+}
+map $hardchats_exempt $hardchats_limit_key {
+    0 $binary_remote_addr;
+    1 "";
+}
+limit_req_zone  $hardchats_limit_key zone=hardchats_ws:10m      rate=20r/m;
+limit_req_zone  $hardchats_limit_key zone=hardchats_captcha:10m rate=10r/m;
+limit_req_zone  $hardchats_limit_key zone=hardchats_leave:10m   rate=10r/m;
+limit_conn_zone $hardchats_limit_key zone=hardchats_ws_conn:10m;
+limit_conn_zone $hardchats_limit_key zone=hardchats_rtc_conn:10m;
+
 server {
     listen 80;
     listen [::]:80;
@@ -97,30 +112,41 @@ server {
     ssl_certificate     /etc/letsencrypt/live/hardchats.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/hardchats.com/privkey.pem;
 
+    limit_req_status  429;
+    limit_conn_status 429;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+
     location / {
         proxy_pass http://127.0.0.1:58080;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
     }
 
-    location /livekit/ {
-        proxy_pass http://127.0.0.1:7880/;
-        proxy_http_version 1.1;
+    location = /ws {
+        limit_req  zone=hardchats_ws burst=10 nodelay;
+        limit_conn hardchats_ws_conn 5;
+        proxy_pass http://127.0.0.1:58080;
+    }
 
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+    location = /api/captcha {
+        limit_req  zone=hardchats_captcha burst=10 nodelay;
+        proxy_pass http://127.0.0.1:58080;
+    }
 
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+    location = /api/leave {
+        limit_req  zone=hardchats_leave burst=5 nodelay;
+        proxy_pass http://127.0.0.1:58080;
+    }
+
+    # Only LiveKit's signaling is public, not its RoomService admin API
+    location /livekit/rtc {
+        limit_conn hardchats_rtc_conn 5;
+        proxy_pass http://127.0.0.1:7880/rtc;
         proxy_read_timeout 3600s;
     }
 }
@@ -133,13 +159,16 @@ server {
 ./setup.sh
 ```
 
-This builds the app image and starts two containers: `hardchats` (the web app on `127.0.0.1:58080`) and `hardchats-livekit` (the SFU on the host network). LiveKit loads its TLS certificate at startup, so restart it after every renewal, e.g. with a certbot deploy hook:
+This builds the app image and starts two containers: `hardchats` (the web app on `127.0.0.1:58080`) and `hardchats-livekit` (the SFU on the host network). Both run unprivileged with every capability dropped and a read-only filesystem. LiveKit never sees `/etc/letsencrypt`: setup.sh copies just the hardchats.com certificate into `certs/`, readable only by LiveKit's uid. It loads the certificate at startup, so refresh the copy and restart it after every renewal with a certbot deploy hook:
 
 ```sh
 # /etc/letsencrypt/renewal-hooks/deploy/hardchats-livekit.sh
 #!/bin/sh
 case " $RENEWED_DOMAINS " in
-	*" hardchats.com "*) docker restart hardchats-livekit >/dev/null ;;
+	*" hardchats.com "*)
+		install -o 10002 -g 10002 -m 0444 /etc/letsencrypt/live/hardchats.com/fullchain.pem /path/to/hardchats/certs/fullchain.pem
+		install -o 10002 -g 10002 -m 0400 /etc/letsencrypt/live/hardchats.com/privkey.pem   /path/to/hardchats/certs/privkey.pem
+		docker restart hardchats-livekit >/dev/null ;;
 esac
 ```
 
