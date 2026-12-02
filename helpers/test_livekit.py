@@ -143,9 +143,9 @@ async def new_client(browser, name: str, extra_init: str = None, ctx=None):
 	if ctx:
 		pass # caller-built context (e.g. a mobile device profile)
 	elif browser.browser_type.name == 'firefox':
-		ctx = await browser.new_context() # Firefox keeps its own UA (a Chrome UA would make sites treat it as Chrome)
+		ctx = await browser.new_context(bypass_csp=True) # Firefox keeps its own UA (a Chrome UA would make sites treat it as Chrome)
 	else:
-		ctx = await browser.new_context(user_agent=USER_AGENT, permissions=['microphone', 'camera'])
+		ctx = await browser.new_context(user_agent=USER_AGENT, bypass_csp=True, permissions=['microphone', 'camera'])
 	page = await ctx.new_page()
 	page.errors = []
 	page.on('pageerror', lambda e: page.errors.append(str(e)))
@@ -228,7 +228,7 @@ async def main():
 			# Eavesdropper: valid LiveKit token but no E2EE keys. The SFU hands it the
 			# encrypted frames; it must not be able to decode them.
 			token = await mint_token('eve00000')
-			ctx = await browser.new_context(user_agent=USER_AGENT)
+			ctx = await browser.new_context(user_agent=USER_AGENT, bypass_csp=True)
 			eve = await ctx.new_page()
 			await eve.goto(BASE + 'api/config')
 			await eve.add_script_tag(url=BASE + 'static/js/vendor/livekit-client.umd.js')
@@ -291,6 +291,7 @@ async def main():
 			check('breakout: bob stops receiving anything from alice', ok, json.dumps(s.get(A)))
 			s, ok = await wait_stats(alice, f"!(s['{B}']||[]).some(t => t.subscribed)")
 			check('breakout: alice stops receiving anything from bob', ok, json.dumps(s.get(B)))
+			await asyncio.sleep(2.1) # server ignores dial codes within 2s of the last one
 			await alice.evaluate("send({ type: 'dial', sequence: '*87#' })")
 			_, ok = await wait_stats(bob, f"(s['{A}']||[]).some(t => t.source === 'microphone' && t.subscribed && t.energy > 0)")
 			check('breakout off: bob hears alice again', ok)
@@ -473,7 +474,7 @@ async def main():
 		if want('dialfx'):
 			for code in ('*420#', '*666#', '*9059#', '*1337#', '*401#', '*000#', '*#06#'):
 				await alice.evaluate(f"send({{ type: 'dial', sequence: '{code}' }})")
-				await asyncio.sleep(0.5)
+				await asyncio.sleep(2.1) # dial-code cooldown
 			await asyncio.sleep(1)
 			d = await energy_delta(bob, A, 2)
 			check('dial-code effects (trippy/schizo/pong/rainbow/ghost/reset/list) run without breaking audio', d > 0.01, f'energy delta {d:.4f}')
@@ -530,7 +531,7 @@ async def main():
 			# loses its socket (screen off / network switch) and rejoins
 			ff = await pw.firefox.launch(firefox_user_prefs={'media.navigator.streams.fake': True, 'media.navigator.permission.disabled': True})
 			browser = await pw.chromium.launch(args=ARGS)
-			mctx = await browser.new_context(**{**pw.devices['Pixel 7'], 'user_agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36'}, permissions=['microphone', 'camera'])
+			mctx = await browser.new_context(**{**pw.devices['Pixel 7'], 'user_agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36'}, bypass_csp=True, permissions=['microphone', 'camera'])
 			phone = await new_client(browser, 'phone_t', ctx=mctx)
 			fox = await new_client(ff, 'fox_t')
 			await phone.evaluate('toggleCam()') # the users sidebar covers the controls on a phone after joining

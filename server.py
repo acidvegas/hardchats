@@ -75,6 +75,11 @@ DIAL_CODE_DESCRIPTIONS = [
 
 MAX_RECORDING_BYTES = 512 * 1024  # ~500KB cap, plenty for 10s of opus at low bitrate
 DIAL_MAX_LEN = 32
+MAX_WS_MESSAGE = 1024 * 1024      # bytes; the largest legit message is a recording
+MAX_CAPTCHAS   = 5000             # outstanding captchas; new ones are refused past this
+
+# Per-user cooldowns (seconds) on actions that reach everyone in the room
+COOLDOWNS = {'play_soundboard': 5, 'broadcast_recording': 15, 'dial': 2}
 
 # Sounds the soundboard (*111#) may broadcast. 'seinfeld' plays a random slice; the rest
 # play the whole (already-trimmed) file.
@@ -88,6 +93,28 @@ SEINFELD_CLIP_MAX    = 5
 SEINFELD_JOIN_LEN    = 3     # join easter egg plays a 3s Seinfeld slice
 JOIN_SEINFELD_CHANCE = 0.10  # 1-in-10 joins get Seinfeld instead of the normal join sound
 JOIN_NFL_CHANCE      = 0.10  # a separate 1-in-10 get the NFL sound instead
+
+# Sent on every response. Websockets: the app's own (same origin), LiveKit signaling and
+# the IRC sidebar. Styles need 'unsafe-inline' because the UI builds style attributes.
+SECURITY_HEADERS = {
+	'Content-Security-Policy'   : '; '.join([
+		"default-src 'self'",
+		"script-src 'self'",
+		"style-src 'self' 'unsafe-inline'",
+		"img-src 'self' data: blob:",
+		"media-src 'self' blob:",
+		f"connect-src 'self' {'/'.join((config.LIVEKIT_URL or '').split('/')[:3])} {config.IRC_SERVER}",
+		"object-src 'none'",
+		"base-uri 'none'",
+		"form-action 'self'",
+		"frame-ancestors 'none'"
+	]),
+	'Strict-Transport-Security' : 'max-age=31536000',
+	'X-Frame-Options'           : 'DENY',
+	'X-Content-Type-Options'    : 'nosniff',
+	'Referrer-Policy'           : 'no-referrer',
+	'Permissions-Policy'        : 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()'
+}
 
 
 def random_seinfeld(clip_len: float) -> dict:
@@ -157,15 +184,14 @@ def verify_captcha(captcha_id: str, user_answer: str) -> bool:
 		del captchas[captcha_id]
 		return False
 
+	# One guess per captcha: right or wrong, it is used up
+	del captchas[captcha_id]
+
 	# Try to convert user answer to integer and compare to captcha answer
 	try:
-		if int(user_answer) == captcha['answer']:
-			del captchas[captcha_id]
-			return True
+		return int(user_answer) == captcha['answer']
 	except:
-		pass
-
-	return False
+		return False
 
 
 def cleanup_captchas():
@@ -271,6 +297,9 @@ async def get_captcha(request: web.Request) -> web.Response:
 	# Cleanup expired captchas
 	cleanup_captchas()
 
+	if len(captchas) >= MAX_CAPTCHAS:
+		return web.json_response({'error': 'Too many requests, try again shortly'}, status=503)
+
 	# Generate a new captcha
 	captcha_id, question = generate_captcha()
 
@@ -308,8 +337,10 @@ async def leave_handler(request: web.Request) -> web.Response:
 	try:
 		data = await request.json()
 		client_id = data.get('client_id')
+		token = reconnect_tokens.get(data.get('token'))
 
-		if client_id and client_id in clients:
+		# Client ids are public to the room, so the client's current reconnect token proves it is them
+		if client_id in clients and token and clients[client_id]['username'] == token['username']:
 			logging.info(f'[{client_id}] Leave via beacon')
 			await cleanup(client_id)
 
@@ -329,7 +360,7 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
 
 	# Heartbeat of 30 seconds - mobile networks have hiccups longer than 5s, which would cause
 	# spurious WS reconnects that compound peer-connection rebuild issues.
-	ws = web.WebSocketResponse(heartbeat=30.0)
+	ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=MAX_WS_MESSAGE)
 	await ws.prepare(request)
 
 	client_id = str(uuid.uuid4())[:8]
@@ -362,6 +393,17 @@ async def handle_message(client_id: str, data: dict):
 
 	global session_start, trippy_mode, schizo_mode, pong_mode
 	msg_type = data.get('type')
+
+	# Everything except joining needs a client that passed the captcha
+	if msg_type not in ('join', 'reconnect') and not clients[client_id]['username']:
+		return
+
+	# Cooldowns on actions that reach the whole room
+	if msg_type in COOLDOWNS:
+		last = clients[client_id].setdefault('last_action', {})
+		if time.time() - last.get(msg_type, 0) < COOLDOWNS[msg_type]:
+			return
+		last[msg_type] = time.time()
 
 	if msg_type == 'join':
 		if not verify_captcha(data.get('captcha_id'), data.get('captcha_answer')):
@@ -799,8 +841,9 @@ async def zulip_announce(content: str):
 
 @web.middleware
 async def no_cache_middleware(request: web.Request, handler):
-	'''Add no-cache headers to all responses'''
+	'''Add no-cache and security headers to all responses'''
 	response = await handler(request)
+	response.headers.update(SECURITY_HEADERS)
 	# Add no-cache headers to static files (JS, CSS)
 	if request.path.startswith('/static/'):
 		response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'

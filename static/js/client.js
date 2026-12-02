@@ -842,7 +842,7 @@ function handlePageLeave() {
 	// Must use Blob with application/json content-type for proper server parsing
 	if (state.myId) {
 		try {
-			const data = new Blob([JSON.stringify({ client_id: state.myId })], { type: 'application/json' });
+			const data = new Blob([JSON.stringify({ client_id: state.myId, token: state.reconnectToken })], { type: 'application/json' });
 			navigator.sendBeacon('api/leave', data);
 		} catch (e) {
 			// Fallback to WebSocket if sendBeacon fails
