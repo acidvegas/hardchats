@@ -139,6 +139,15 @@ async def remove_participant(identity: str):
 	return await remote_python(code)
 
 
+async def rejoin(browser, page):
+	'''Replace a client that left the room with a fresh one under the same name, keeping its JS errors'''
+	errors = page.errors
+	await page.context.close()
+	page = await new_client(browser, page.hc_name)
+	page.errors[:0] = errors
+	return page
+
+
 async def new_client(browser, name: str, extra_init: str = None, ctx=None):
 	if ctx:
 		pass # caller-built context (e.g. a mobile device profile)
@@ -401,6 +410,8 @@ async def main():
 			on_login = await bob.evaluate("!document.getElementById('login-screen').classList.contains('hidden')")
 			names = await alice.evaluate("[...document.querySelectorAll('#users-list .user-name')].map(e => e.textContent)")
 			check('navigating away and back: bob is on the login screen and gone from alice\'s list', on_login and names == ['alice_t'], f'login={on_login} alice list {names}')
+			bob = await rejoin(browser, bob) # later tests need bob back in the room
+			B = bob.hc_id
 
 		if want('continuity'):
 			# Turning a camera on must not disturb the audio already flowing (no resubscribe)
@@ -485,6 +496,8 @@ async def main():
 			await asyncio.sleep(3)
 			names = await bob.evaluate("[...document.querySelectorAll('#users-list .user-name')].map(e => e.textContent)")
 			check('hangup: alice leaves bob\'s list and the SFU', 'alice_t' not in names and gone not in [p['identity'] for p in await list_participants()], json.dumps(names))
+			alice = await rejoin(browser, alice) # later tests need alice back in the room
+			A = alice.hc_id
 
 		if want('ui'):
 			await bob.click('#debug-btn')
