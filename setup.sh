@@ -33,7 +33,7 @@ docker run -d \
   --name ${HC_NAME}-livekit \
   --restart unless-stopped \
   --network host \
-  --user 10002:10002 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+  --user 10002:10002 --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --memory 1g --pids-limit 256 \
   -v "$PWD/certs:/certs:ro" \
   -e LIVEKIT_KEYS="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}" \
   livekit/livekit-server:v1.13.11 \
@@ -45,7 +45,7 @@ docker run -d \
 
 # Run hardchats container
 docker run -d --name ${HC_NAME} --restart unless-stopped --user 10001:10001 -p 127.0.0.1:${HC_PORT}:58080 \
-  --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --memory 256m --pids-limit 128 \
   -e IRC_SERVER=${IRC_SERVER} \
   -e IRC_PORT=${IRC_PORT} \
   -e IRC_CHANNEL=${IRC_CHANNEL} \
