@@ -10,8 +10,18 @@ geo $hardchats_exempt {
     default   0;
     127.0.0.1 1;
 }
+# IPv6 is limited per /64 (one end site), not per address. nginx prints IPv6 in lowercase and only compresses
+# runs of 2+ zero groups, so a "::" inside the first four groups always covers the rest of the /64
+map $remote_addr $hardchats_ip_key {
+    ~^(?<a>[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+):  $a;
+    ~^(?<a>[0-9a-f]+:[0-9a-f]+:[0-9a-f]+)::            $a:0;
+    ~^(?<a>[0-9a-f]+:[0-9a-f]+)::                      $a:0:0;
+    ~^(?<a>[0-9a-f]+)::                                $a:0:0:0;
+    ~^::                                               0:0:0:0;
+    default                                            $remote_addr;
+}
 map $hardchats_exempt $hardchats_limit_key {
-    0 $binary_remote_addr;
+    0 $hardchats_ip_key;
     1 "";
 }
 limit_req_zone  $hardchats_limit_key zone=hardchats_ws:10m      rate=20r/m;
