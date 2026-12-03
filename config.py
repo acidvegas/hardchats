@@ -15,7 +15,7 @@ if os.path.exists('.env'):
 
 
 # Version
-VERSION = '2.0.2'
+VERSION = '2.0.3'
 
 # Optional HTML shown in the page footer next to the version (empty = nothing)
 LOGIN_NOTICE = os.getenv('LOGIN_NOTICE', '')
