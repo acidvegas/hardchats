@@ -539,6 +539,29 @@ async def main():
 			await ff.close()
 			await browser.close()
 
+		if want('firefox_spoof'):
+			# Firefox spoofing a Chrome UA: LiveKit must still pick RTCRtpScriptTransform, or the
+			# Firefox side plays undecrypted ciphertext (energy, but noise instead of a tone)
+			ff = await pw.firefox.launch(firefox_user_prefs={'media.navigator.streams.fake': True, 'media.navigator.permission.disabled': True})
+			browser = await pw.chromium.launch(args=ARGS)
+			chrome = await new_client(browser, 'chrome_t')
+			fox = await new_client(ff, 'fox_t', ctx=await ff.new_context(user_agent=USER_AGENT, bypass_csp=True))
+			# Headless Firefox never starts an AudioContext, so SPECTRUM_JS can't run on its side:
+			# check that its receiver got the decrypting script transform instead
+			s, ok = await wait_stats(fox, f"(s['{chrome.hc_id}']||[]).some(t => t.source === 'microphone' && t.subscribed && t.energy > 0.01)")
+			tr = await fox.evaluate("id => [...state.room.remoteParticipants.get(id).trackPublications.values()].find(p => p.source === 'microphone')?.track?.receiver.transform?.constructor.name || null", chrome.hc_id) if ok else None
+			check('spoofed-UA firefox decrypts chrome mic (script transform)', ok and tr == 'RTCRtpScriptTransform', f'transform {tr} {json.dumps(find(s, chrome.hc_id, "microphone"))}')
+			s, ok = await wait_stats(chrome, f"(s['{fox.hc_id}']||[]).some(t => t.source === 'microphone' && t.subscribed && t.energy > 0.01)")
+			ratio = await chrome.evaluate(SPECTRUM_JS, [None, fox.hc_id]) if ok else 0
+			check('chrome hears spoofed-UA firefox as a clean tone', ok and ratio > 20, f'peak/mean {ratio:.1f} {json.dumps(find(s, fox.hc_id, "microphone"))}')
+			# With a Chrome UA, LiveKit sometimes munges the publisher offer, which Firefox rejects
+			# ("unable to set offer"); LiveKit renegotiates and publishing recovers (checked above)
+			fox.errors[:] = [e for e in fox.errors if not e.startswith(('unable to set offer', 'Error JSHandle'))]
+			for p in (chrome, fox):
+				check(f'{p.hc_name} has no JS errors', not p.errors, '; '.join(p.errors[:5]))
+			await ff.close()
+			await browser.close()
+
 		if want('mobile'):
 			# Chrome on Android (device profile + mobile UA) <-> Firefox, then each side silently
 			# loses its socket (screen off / network switch) and rejoins
