@@ -912,4 +912,4 @@ if __name__ == '__main__':
 		apv.setup_logging(level='INFO', json_log=True, syslog=True)
 
 	# Run the application
-	web.run_app(init_app(), host=config.SERVER_HOST, port=config.SERVER_PORT)
+	web.run_app(init_app(), host=config.SERVER_HOST, port=config.SERVER_PORT, access_log=None)
